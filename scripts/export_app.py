@@ -145,8 +145,14 @@ examples = []
 for j, (i, why) in enumerate(picks, 1):
     n = test[i]; fn = f"example{j}.jpg"
     Image.open(IMG / n).convert("RGB").resize((SIZE, SIZE)).save(OUT / fn, quality=90)
+    # raw outputs of the five int8 models for this image, so the app can show examples before loading models
+    lg, cm = [], []
+    for s_ in range(5):
+        se = ort.InferenceSession(str(OUT / f"seed{s_}.onnx"), providers=["CPUExecutionProvider"])
+        l_, c_ = se.run(None, {"image": X[i:i + 1].numpy()})
+        lg.append(np.round(l_[0], 4).tolist()); cm.append(np.round(c_[0], 4).tolist())
     examples.append(dict(file=fn, source_image=n, why=why,
-                         panel={h: gtxt(g.at[n, h], h) for h in HEADS}))
+                         panel={h: gtxt(g.at[n, h], h) for h in HEADS}, logits=lg, cams=cm))
 json.dump(examples, open(OUT / "examples.json", "w"), indent=1)
 report["examples"] = examples
 json.dump(report, open(OUT / "validation.json", "w"), indent=1)
