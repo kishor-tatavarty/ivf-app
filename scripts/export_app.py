@@ -46,9 +46,10 @@ class AppNet(nn.Module):
         xh = (p - mu) / sd
         logits = (xh * self.g + self.b) @ self.W.t() + self.c  # 1x13
         v = self.W * self.g                                    # 13x768
-        grad = (v - v.mean(1, keepdim=True) - xh * (v * xh).mean(1, keepdim=True)) / sd    # 13x768 = dlogit/dpooled
+        vx = (xh @ v.t()) / v.shape[1]                         # N x 13 = mean over channels of v * xh
+        grad = (v[None] - v.mean(1)[None, :, None] - xh[:, None, :] * vx[:, :, None]) / sd[:, :, None]  # N x 13 x 768
         alpha = grad / (A.shape[2] * A.shape[3])
-        cams = F.relu(torch.einsum("kc,nchw->nkhw", alpha, A))
+        cams = F.relu(torch.einsum("nkc,nchw->nkhw", alpha, A))
         return logits, cams
 
 norm = transforms.Compose([transforms.Resize((SIZE, SIZE)), transforms.ToTensor(),
