@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blastocyst grading research demo</title>
+<meta name="claude:search" content="A research demo that shows how a convolutional neural network grades day-5 human blastocysts on the Gardner scale and where it looks, using heat maps over example embryo images. Visitors browse example embryos with expert-panel grades or upload their own image, which is graded inside their browser. A clean clinical viewer with a large embryo image, heat-map overlay, grade card and confidence bars, like an AI-assisted embryology report.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical, calm, precise; a lab report a senior embryologist would respect.
+   IDEA: the page behaves like a microscope workstation: one large specimen, its readout beside it.
+   PICTURE: the embryo itself, large, with the model's heat map laid over it and the grade card beside it.
+   COLOUR and TYPE: white ground, graphite ink, deep teal accent; inferno heat map; Instrument Serif titles, Inter Tight text.
+   LAYOUT: modest title band, then the workstation (stage + readout), specimen strip, then guidance, limits and contact. */
+:root{color-scheme:light dark;
+ --bg:light-dark(#ffffff,#0e1214);--panel:light-dark(#f4f6f6,#161c1f);--ink:light-dark(#151a1d,#e8eef0);
+ --mute:light-dark(#5b666c,#9aa8ae);--line:light-dark(#dfe5e7,#263136);--acc:light-dark(#0b6b6b,#4fc2bd);
+ --acc2:light-dark(#e6f2f1,#14302f);--warn:light-dark(#a3470d,#f3a06a);--warnbg:light-dark(#fff1e6,#2d1d12);--ok:light-dark(#1f7a4d,#6fd3a0)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Inter Tight",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.serif{font-family:"Instrument Serif",Georgia,serif;font-weight:400;letter-spacing:-.01em}
+a{color:var(--acc)}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+button,input,select{font:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{padding-bottom:12px}
+.note{display:inline-flex;gap:8px;align-items:center;font-size:13px;color:var(--warn);background:var(--warnbg);padding:5px 12px;border-radius:99px}
+.top h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:16px 0 10px;text-wrap:balance;max-width:24ch}
+.top p{color:var(--mute);max-width:62ch;margin:0;font-size:17px}
+</style>
+<header class="band top"><div class="wrap">
+ <span class="note">Research demo · not for clinical decisions</span>
+ <h1>How an AI grades a blastocyst, and where it looks</h1>
+ <p>A ConvNeXt network, trained on 975 public day-5 images, grades expansion, inner cell mass (ICM) and trophectoderm (TE). The heat map shows which part of the image drove each grade. Browse expert-graded examples, or try your own image: it is graded inside your browser and never uploaded.</p>
+</div></header>
+
+<style>
+.ws{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+.stage{position:relative;aspect-ratio:1;border-radius:14px;overflow:hidden;background:#000;box-shadow:0 1px 0 var(--line),0 20px 40px -24px rgba(0,0,0,.45)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+#heat{transition:opacity .25s}
+.stage .cap{position:absolute;left:12px;bottom:12px;color:#fff;font-size:13px;background:rgba(0,0,0,.55);padding:4px 10px;border-radius:99px}
+.empty[hidden]{display:none}.empty{position:absolute;inset:0;display:grid;place-items:center;color:#9aa;font-size:15px;text-align:center;padding:24px}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;margin-top:12px;font-size:14px;color:var(--mute)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{border:0;background:none;color:var(--ink);padding:9px 14px;min-height:40px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--acc);color:#fff}
+input[type=range]{accent-color:var(--acc);width:120px}
+.legend{display:flex;align-items:center;gap:8px}.ramp{width:90px;height:8px;border-radius:4px;background:linear-gradient(90deg,#000004,#57106e,#bc3754,#f98e09,#fcffa4)}
+.read .grade{font-size:clamp(64px,9vw,104px);line-height:.9;margin:4px 0 2px}
+.read .sub{color:var(--mute);font-size:14px}
+.rows{margin:20px 0 14px;border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:7.5em 3.2em minmax(0,1fr) 4.2em;gap:10px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line)}
+.row b{font-weight:600}.row .g{font-family:"Instrument Serif",serif;font-size:28px;line-height:1}
+.bar{height:8px;background:var(--panel);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc);border-radius:4px;transition:width .4s}
+.row.flag .bar i{background:var(--warn)}
+.pct{font-variant-numeric:tabular-nums;text-align:right;font-size:14px;white-space:nowrap}
+.row small{grid-column:2/-1;color:var(--mute);font-size:13px;margin-top:-4px}
+.chip{display:inline-block;font-size:12px;padding:2px 8px;border-radius:99px;background:var(--warnbg);color:var(--warn);margin-left:6px;white-space:nowrap}
+.chip.ok{background:var(--acc2);color:var(--acc)}
+.why{background:var(--panel);border-radius:12px;padding:16px 18px;font-size:15.5px}
+.why p{margin:0 0 8px}.why p:last-child{margin:0}
+@media(max-width:820px){.ws{grid-template-columns:minmax(0,1fr)}}
+</style>
+<main class="band" style="padding-top:8px"><div class="wrap ws">
+ <div>
+  <div class="stage" id="stage">
+   <canvas id="img" width="640" height="640"></canvas><canvas id="heat" width="640" height="640"></canvas>
+   <div class="empty" id="empty">Loading examples…</div><span class="cap" id="cap" hidden></span>
+  </div>
+  <div class="ctrl">
+   <span>Heat map for</span>
+   <span class="seg" id="headSeg"><button data-h="ICM" aria-pressed="true">ICM</button><button data-h="TE" aria-pressed="false">TE</button><button data-h="EXP" aria-pressed="false">Expansion</button></span>
+   <label>Overlay <input type="range" id="op" min="0" max="100" value="70" aria-label="Heat map opacity"></label>
+   <span class="legend">low <span class="ramp"></span> high</span>
+  </div>
+ </div>
+ <section class="read" aria-live="polite">
+  <div class="sub" id="who">Model grade</div>
+  <div class="grade serif" id="grade">–</div>
+  <div class="sub" id="panelLine">&nbsp;</div>
+  <div class="rows" id="rows"></div>
+  <div class="why" id="why"><p>Choose an example below, or add your own image.</p></div>
+ </section>
+</div></main>
+
+<style>
+.tabs{display:flex;gap:8px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.tabs button{border:0;background:none;padding:12px 6px;margin-right:14px;font-size:17px;color:var(--mute);border-bottom:2px solid transparent;cursor:pointer;min-height:44px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--acc)}
+.strip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+.thumb{border:0;padding:0;background:none;cursor:pointer;text-align:left;color:var(--ink);display:block;align-self:start}
+.thumb img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block;outline:2px solid transparent;outline-offset:2px;transition:outline-color .2s}
+.thumb[aria-current=true] img{outline-color:var(--acc)}
+.thumb span{display:block;font-size:13px;color:var(--mute);margin-top:6px;line-height:1.3}
+.thumb b{font-weight:600;color:var(--ink)}
+@media(max-width:700px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.drop{border:1.5px dashed var(--line);border-radius:14px;padding:28px;text-align:center;background:var(--panel)}
+.drop.over{border-color:var(--acc)}
+.btn{display:inline-block;background:var(--acc);color:#fff;border:0;border-radius:10px;padding:11px 20px;min-height:44px;cursor:pointer;font-weight:500}
+.btn.ghost{background:none;color:var(--acc);border:1px solid var(--acc)}
+.prog{margin:14px auto 0;max-width:420px;font-size:13px;color:var(--mute)}
+.prog .bar{margin-top:6px}
+</style>
+<section class="band" style="padding-top:0"><div class="wrap">
+ <div class="tabs" role="tablist">
+  <button role="tab" aria-selected="true" id="tabEx">Example embryos</button>
+  <button role="tab" aria-selected="false" id="tabUp">Try your own image</button>
+ </div>
+ <div id="paneEx">
+  <div class="strip" id="strip"></div>
+  <p style="font-size:13px;color:var(--mute);margin-top:14px">Example images and expert-panel grades from the public Kromp et al. (2023) blastocyst dataset, none of them seen in training.</p>
+ </div>
+ <div id="paneUp" hidden>
+  <div class="drop" id="drop">
+   <p style="margin:0 0 14px;font-size:17px">Drop a day-5 blastocyst image here</p>
+   <label class="btn">Choose image<input type="file" id="file" accept="image/*" hidden></label>
+   <p style="margin:14px 0 0;font-size:13px;color:var(--mute)">Works best with a single embryo, centred, similar to the examples. Your image stays on this computer.</p>
+   <div class="prog" id="prog" hidden><span id="progT">Loading the five models…</span><div class="bar"><i id="progB" style="width:0"></i></div></div>
+  </div>
+ </div>
+</div></section>
+
+<style>
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,44px)}
+.cols h3{font-size:18px;margin:0 0 6px;font-weight:600}.cols p{margin:0;color:var(--mute)}
+h2{font-size:clamp(28px,3.4vw,40px);line-height:1.1;margin:0 0 22px}
+@media(max-width:760px){.cols{grid-template-columns:minmax(0,1fr)}}
+.alt{background:var(--panel)}
+</style>
+<section class="band"><div class="wrap">
+ <h2>How to read the result</h2>
+ <div class="cols">
+  <div><h3>The grade</h3><p>Five independently trained networks each grade the image; the card shows their combined grade and how sure they are. Expansion is graded 1–5, ICM and TE A, B or C, and ND when the embryo is too early to judge.</p></div>
+  <div><h3>The heat map</h3><p>Bright areas drove the chosen grade (Grad-CAM). For ICM, a good result concentrates on the inner cell mass; in our tests, removing the ICM changed this model's ICM grade far more than removing any other part of the embryo.</p></div>
+  <div><h3>The review flag</h3><p>A grade is flagged when confidence is low or the five networks disagree. On 300 expert-graded test embryos, flagged ICM grades were wrong 52% of the time and unflagged ones 15%, so flags mark the cases worth a second look.</p></div>
+ </div>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+ <h2>What this model can and cannot do</h2>
+ <div class="cols">
+  <div><h3>Trained narrowly</h3><p>All training images came from one clinic and one microscope, graded by one embryologist. Images from other systems, magnifications or culture conditions may be graded less reliably.</p></div>
+  <div><h3>Moderate on ICM and TE</h3><p>Against an expert panel, the five networks together were right 83% of the time for expansion, 74% for ICM and 69% for TE, close to individual embryologists, but agreement beyond chance on ICM was only moderate (κ 0.34). It tends to over-call grade A, like its trainer.</p></div>
+  <div><h3>A research tool</h3><p>It has not been validated on outcomes such as implantation or live birth, and it is not a medical device. Use it to explore and discuss, never to choose an embryo.</p></div>
+ </div>
+</div></section>
+
+<style>
+.collab{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:clamp(24px,4vw,56px);align-items:start}
+.collab p{color:var(--mute);margin:0 0 12px}
+.contact{border-top:1px solid var(--line)}
+.contact div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.contact span{color:var(--mute)}
+@media(max-width:760px){.collab{grid-template-columns:minmax(0,1fr)}}
+footer{font-size:13px;color:var(--mute)}
+</style>
+<section class="band"><div class="wrap collab">
+ <div>
+  <h2>Work with us</h2>
+  <p>This demo comes from a study comparing a CNN with a fine-tuned vision–language model on Gardner grading, now under review at the <i>Journal of Imaging Informatics in Medicine</i>. The CNN graded best, and its ICM grade depends on the ICM.</p>
+  <p>The next step needs clinical partners: testing on images from other clinics and microscopes, a reader study on whether heat maps help embryologists, and linking grades to implantation and live-birth outcomes. If your team would like to collaborate or co-author, we would be glad to hear from you.</p>
+ </div>
+ <div class="contact">
+  <div><b>Venkata Siva Kishor Tatavarty</b><span>Independent Researcher, Boston</span></div>
+  <div><span>Email</span><a href="mailto:kishortvs@gmail.com">kishortvs@gmail.com</a></div>
+  <div><span>LinkedIn</span><a href="https://www.linkedin.com/in/kishor-tvs-326a8a22">kishor-tvs-326a8a22</a></div>
+  <div><span>ORCID</span><a href="https://orcid.org/0009-0004-3846-1045">0009-0004-3846-1045</a></div>
+  <div><span>Code</span><a href="https://github.com/kishor-tatavarty/pahvp-ivf-vlm">github.com/kishor-tatavarty</a></div>
+ </div>
+</div></section>
+<footer class="band" style="padding-top:0"><div class="wrap">Example images: Kromp F. et al., An annotated human blastocyst dataset to benchmark deep learning architectures for in vitro fertilization, Scientific Data 10, 271 (2023). Model: ConvNeXt-Tiny, five seeds, int8, run with ONNX Runtime Web in your browser.</div></footer>
+
+<script src="ort.min.js"></script>
+<script>
+{
+const CAL={T:{EXP:[1.1848,1.4496,1.1353,1.1629,0.9889],ICM:[1.4811,1.6333,0.8723,1.2437,1.1731],TE:[1.3757,1.4956,0.9144,1.2013,1.0789]},tau:{EXP:0.667,ICM:0.692,TE:0.612}};
+const HEADS=[["EXP",0,5,["1","2","3","4","5"],"Expansion"],["ICM",5,4,["A","B","C","ND"],"Inner cell mass"],["TE",9,4,["A","B","C","ND"],"Trophectoderm"]];
+const $=id=>document.getElementById(id);
+const imgC=$("img"),heatC=$("heat"),ictx=imgC.getContext("2d"),hctx=heatC.getContext("2d");
+let examples=[],cur=null,head="ICM",sessions=null;
+
+const softmax=(a,T)=>{const m=Math.max(...a.map(x=>x/T));const e=a.map(x=>Math.exp(x/T-m));const s=e.reduce((p,q)=>p+q,0);return e.map(x=>x/s)};
+function ensemble(logits,cams){ // logits: 5 x 13, cams: 5 x 13 x 10 x 10 (nested or flat)
+ const out={};
+ for(const [h,o,k,labs,name] of HEADS){
+  const P=logits.map((l,s)=>softmax(l.slice(o,o+k),CAL.T[h][s]));
+  const mean=Array.from({length:k},(_,c)=>P.reduce((a,p)=>a+p[c],0)/P.length);
+  const pred=mean.indexOf(Math.max(...mean));
+  const votes=P.filter(p=>p.indexOf(Math.max(...p))===pred).length;
+  const conf=mean[pred];
+  const map=new Float32Array(100);
+  cams.forEach(c=>{const m=c[o+pred].flat?c[o+pred].flat():c[o+pred];for(let i=0;i<100;i++)map[i]+=m[i]/cams.length});
+  out[h]={pred,lab:labs[pred],conf,votes,flag:conf<CAL.tau[h]||votes<5,map,name};
+ }
+ return out;
+}
+function inferno(t){const s=[[0,0,4],[87,16,110],[188,55,84],[249,142,9],[252,255,164]];const x=Math.min(.9999,Math.max(0,t))*4,i=Math.floor(x),f=x-i;return s[i].map((v,j)=>Math.round(v+(s[i+1][j]-v)*f))}
+function drawHeat(map){
+ const mx=Math.max(...map,1e-6);const small=document.createElement("canvas");small.width=small.height=10;
+ const sc=small.getContext("2d"),d=sc.createImageData(10,10);
+ for(let i=0;i<100;i++){const v=map[i]/mx,[r,g,b]=inferno(.25+.75*v);d.data.set([r,g,b,Math.round(235*Math.pow(v,1.3))],i*4)}
+ sc.putImageData(d,0,0);hctx.clearRect(0,0,640,640);hctx.imageSmoothingEnabled=true;hctx.imageSmoothingQuality="high";hctx.drawImage(small,0,0,640,640);
+}
+function place(map){let sx=0,sy=0,t=0;const mx=Math.max(...map);for(let i=0;i<100;i++){const w=Math.max(0,map[i]-.5*mx);sx+=w*(i%10+.5);sy+=w*(Math.floor(i/10)+.5);t+=w}
+ const x=sx/t/10,y=sy/t/10,v=y<.4?"upper":y>.6?"lower":"",h=x<.4?"left":x>.6?"right":"";return (v||h)?[v,h].filter(Boolean).join(" "):"centre"}
+const gradeStr=r=>r.EXP.lab+(r.ICM.lab==="ND"&&r.TE.lab==="ND"?" (ND)":r.ICM.lab+r.TE.lab);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function show(res,panel){
+ $("grade").textContent=gradeStr(res);
+ $("who").textContent=panel?"Model grade (five-network ensemble)":"Model grade for your image";
+ $("panelLine").textContent=panel?`Expert panel: ${panel.EXP}${panel.ICM==="ND"?" (ND)":panel.ICM+panel.TE}`:"Compare with your own grade";
+ $("rows").innerHTML=HEADS.map(([h])=>{const r=res[h];const agree=panel?(panel[h]===r.lab):null;
+  return `<div class="row${r.flag?" flag":""}"><b>${esc(r.name)}</b><span class="g">${esc(r.lab)}</span><div class="bar"><i style="width:${(r.conf*100).toFixed(0)}%"></i></div><span class="pct">${(r.conf*100).toFixed(0)}%</span>
+  <small>${r.votes}/5 networks agree${r.flag?'<span class="chip">review</span>':""}${panel?(agree?'<span class="chip ok">matches panel</span>':`<span class="chip">panel: ${esc(panel[h])}</span>`):""}</small></div>`}).join("");
+ const p=[],loc=place(res.ICM.map);
+ if(res.ICM.lab==="ND") p.push(`The model judged this embryo too early to grade the inner cell mass and trophectoderm (expansion ${esc(res.EXP.lab)}), as the Gardner system requires.`);
+ else p.push(`The CNN graded this embryo <b>${esc(gradeStr(res))}</b>. For the inner cell mass it relied most on the <b>${loc}</b> of the image, the brightest area of the ICM heat map.`);
+ if(panel){const diff=HEADS.filter(([h])=>panel[h]!==res[h].lab&&panel[h]!=="NA");
+  if(!diff.length) p.push("This matches the expert panel's grade on every criterion.");
+  else p.push(diff.map(([h,,,,n])=>`The panel graded ${n.toLowerCase()} <b>${esc(panel[h])}</b>; the model said <b>${esc(res[h].lab)}</b>.`).join(" ")+(diff.some(([h])=>panel[h]==="B"&&res[h].lab==="A")?" This is the model's typical error: it learned from one embryologist who graded A more often than the expert panel, and it over-calls A in the same way.":""));
+ } else p.push("Check whether the bright area sits on the inner cell mass. If it does not, treat the ICM grade with caution.");
+ const fl=HEADS.filter(([h])=>res[h].flag).map(x=>x[4].toLowerCase());
+ if(fl.length) p.push(`Flagged for review: ${esc(fl.join(" and "))}. The networks are unsure or disagree, which is where most of their errors lie.`);
+ $("why").innerHTML=p.map(x=>`<p>${x}</p>`).join("");
+ drawHeat(res[head].map);cur&&(cur.res=res);
+}
+function loadImg(src){return new Promise((ok,no)=>{const im=new Image();im.onload=()=>ok(im);im.onerror=no;im.src=src})}
+function paint(im){ictx.fillStyle="#000";ictx.fillRect(0,0,640,640);ictx.drawImage(im,0,0,640,640);$("empty").hidden=true}
+async function pick(i){
+ cur=examples[i];[...$("strip").children].forEach((b,j)=>b.setAttribute("aria-current",j===i));
+ paint(await loadImg(cur.file));$("cap").hidden=false;$("cap").textContent=`Example ${i+1}`;
+ show(ensemble(cur.logits,cur.cams),cur.panel);
+}
+fetch("examples.json").then(r=>r.json()).then(ex=>{examples=ex;
+ $("strip").innerHTML=ex.map((e,i)=>`<button class="thumb" data-i="${i}"><img src="${esc(e.file)}" alt="Example blastocyst ${i+1}"><span><b>Panel ${esc(e.panel.EXP)}${e.panel.ICM==="ND"?" ND":esc(e.panel.ICM+e.panel.TE)}</b><br>${esc(e.why)}</span></button>`).join("");
+ $("strip").addEventListener("click",e=>{const b=e.target.closest(".thumb");if(b)pick(+b.dataset.i)});
+ pick(0);
+}).catch(()=>{$("empty").textContent="Examples could not be loaded."});
+
+$("headSeg").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;head=b.dataset.h;
+ [...$("headSeg").children].forEach(x=>x.setAttribute("aria-pressed",x===b));if(cur&&cur.res)drawHeat(cur.res[head].map)});
+$("op").addEventListener("input",e=>heatC.style.opacity=e.target.value/100);heatC.style.opacity=.7;
+function tab(up){$("tabEx").setAttribute("aria-selected",!up);$("tabUp").setAttribute("aria-selected",up);$("paneEx").hidden=up;$("paneUp").hidden=!up}
+$("tabEx").onclick=()=>tab(false);$("tabUp").onclick=()=>tab(true);
+
+async function fetchBytes(url,onp){const r=await fetch(url);if(!r.ok)throw new Error(url);const n=+r.headers.get("Content-Length")||0;const rd=r.body.getReader();const parts=[];let got=0;
+ for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;onp(got,n)}const b=new Uint8Array(got);let o=0;for(const p of parts){b.set(p,o);o+=p.length}return b}
+async function loadModels(){
+ if(sessions)return sessions;
+ ort.env.wasm.numThreads=1;ort.env.wasm.wasmPaths=new URL("./",location.href).href;
+ $("prog").hidden=false;const done=Array(5).fill(0),tot=Array(5).fill(0);const upd=()=>{const g=done.reduce((a,b)=>a+b,0),t=tot.reduce((a,b)=>a+b,0)||1.7e8;
+  $("progB").style.width=Math.min(100,g/t*100)+"%";$("progT").textContent=`Loading the five models… ${(g/1048576).toFixed(0)} of ${(t/1048576).toFixed(0)} MB (first time only)`};
+ const s=[];for(let k=0;k<5;k++){const b=await fetchBytes(`seed${k}.onnx`,(g,n)=>{done[k]=g;tot[k]=n||3.4e7;upd()});s.push(await ort.InferenceSession.create(b,{executionProviders:["wasm"]}))}
+ $("progT").textContent="Models ready.";sessions=s;return s;
+}
+async function gradeFile(f){
+ if(!f||!f.type.startsWith("image/"))return;
+ const url=URL.createObjectURL(f);const im=await loadImg(url);cur={file:url};
+ paint(im);$("cap").hidden=false;$("cap").textContent="Your image";
+ [...$("strip").children].forEach(b=>b.setAttribute("aria-current",false));
+ $("grade").textContent="…";$("why").innerHTML="<p>Grading inside your browser…</p>";
+ try{
+  const ss=await loadModels();
+  const c=document.createElement("canvas");c.width=c.height=320;const x=c.getContext("2d");x.drawImage(im,0,0,320,320);
+  const px=x.getImageData(0,0,320,320).data,t=new Float32Array(3*320*320),M=[.485,.456,.406],S=[.229,.224,.225];
+  for(let i=0;i<320*320;i++)for(let ch=0;ch<3;ch++)t[ch*102400+i]=(px[i*4+ch]/255-M[ch])/S[ch];
+  const inp=new ort.Tensor("float32",t,[1,3,320,320]),L=[],C=[];
+  for(const s of ss){const o=await s.run({image:inp});L.push(Array.from(o.logits.data));const cd=o.cams.data;C.push(Array.from({length:13},(_,k)=>Array.from(cd.slice(k*100,k*100+100))))}
+  show(ensemble(L,C),null);
+ }catch(err){$("grade").textContent="–";$("why").innerHTML="<p>The models could not run in this browser. Try a recent Chrome, Edge or Safari on a computer.</p>";console.error(err)}
+}
+$("file").addEventListener("change",e=>gradeFile(e.target.files[0]));
+const dz=$("drop");dz.addEventListener("dragover",e=>{e.preventDefault();dz.classList.add("over")});dz.addEventListener("dragleave",()=>dz.classList.remove("over"));
+dz.addEventListener("drop",e=>{e.preventDefault();dz.classList.remove("over");gradeFile(e.dataTransfer.files[0])});
+}
+</script>
+</body>
+</html>

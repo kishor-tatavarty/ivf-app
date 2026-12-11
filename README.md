@@ -1,5 +1,7 @@
 # IVF blastocyst grading demo (research use only)
 
+**Live demo:** https://kishor-tatavarty.github.io/ivf-app/ (served from the `assets` branch)
+
 A small browser app that lets IVF clinicians see how a ConvNeXt CNN grades day-5 blastocysts on the Gardner scale (expansion, ICM, TE), where it looks (Grad-CAM heat map), and try it on their own images. The model runs entirely in the viewer's browser; uploaded images never leave their computer.
 
 **Not a medical device.** The models were trained on one clinic's images (Kromp et al. 2023) with one embryologist's labels. On an expert-panel test set their ICM agreement is moderate (quadratic-weighted kappa 0.34). Results are for research and discussion only.
